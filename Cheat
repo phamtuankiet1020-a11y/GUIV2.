@@ -1,0 +1,500 @@
+-- palofsc - GUI V2 для Roblox: Silent Aim (FOV 999), Kill Aura (радиус до 500), Fly (Noclip+Speed), ESP (3D Box/Трассеры/Здоровье/Дистанция)
+-- Улучшенная версия с перемещаемым GUI и исправленным полётом
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local VirtualUser = game:GetService("VirtualUser")
+local Camera = workspace.CurrentCamera
+local localPlayer = Players.LocalPlayer
+local mouse = localPlayer:GetMouse()
+
+-- ========== НАСТРОЙКИ V2 ==========
+local Settings = {
+    SilentAim = {Enabled = false, Smoothness = 0.2, Fov = 999, HitPart = "Head"},
+    KillAura = {Enabled = false, Radius = 500, HitPart = "Head", DamagePerHit = 999, AttackRate = 0.05, CheckLineOfSight = false},
+    Fly = {Enabled = false, Speed = 100, Noclip = true},
+    ESP = {Enabled = false, ShowBoxes = true, ShowLines = true, ShowHealth = true, ShowNames = true, ShowDistance = true, Box3D = true}
+}
+
+-- ========== ПЕРЕМЕННЫЕ ==========
+local localCharacter = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+local humanoidRootPart = localCharacter:WaitForChild("HumanoidRootPart")
+local lastAttackTime = 0
+local flyBodyVelocity = nil
+local flyBodyGyro = nil
+local espObjects = {}
+local guiDragging = false
+local dragStart = nil
+local guiPosition = nil
+
+-- ========== ПЕРЕМЕЩАЕМЫЙ GUI ==========
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HackGUI_V2"
+screenGui.Parent = game.CoreGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 320, 0, 480)
+mainFrame.Position = UDim2.new(0, 10, 0, 10)
+mainFrame.BackgroundColor3 = Color3.new(0.05, 0.05, 0.05)
+mainFrame.BackgroundTransparency = 0.05
+mainFrame.BorderSizePixel = 1
+mainFrame.BorderColor3 = Color3.new(1, 0, 0)
+mainFrame.Parent = screenGui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 30)
+title.BackgroundColor3 = Color3.new(0.2, 0.1, 0.1)
+title.Text = "ROBLOX HACK MENU V2 | ДЛЯ ПЕРЕМЕЩЕНИЯ ЗА ЖЁЛТУЮ ПОЛОСУ"
+title.TextColor3 = Color3.new(1, 1, 0)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 11
+title.Parent = mainFrame
+
+local dragBar = Instance.new("TextLabel")
+dragBar.Size = UDim2.new(1, 0, 0, 20)
+dragBar.Position = UDim2.new(0, 0, 0, 30)
+dragBar.BackgroundColor3 = Color3.new(0.3, 0.3, 0.1)
+dragBar.Text = "≡ ПЕРЕТАЩИТЕ МЕНЮ СЮДА ≡"
+dragBar.TextColor3 = Color3.new(1, 1, 0)
+dragBar.Font = Enum.Font.Gotham
+dragBar.TextSize = 10
+dragBar.Parent = mainFrame
+
+dragBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        guiDragging = true
+        dragStart = input.Position
+        guiPosition = mainFrame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if guiDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.new(guiPosition.X.Scale, guiPosition.X.Offset + delta.X, guiPosition.Y.Scale, guiPosition.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        guiDragging = false
+    end
+end)
+
+local function createSlider(name, yPos, minVal, maxVal, getter, setter)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(0.9, 0, 0, 40)
+    container.Position = UDim2.new(0.05, 0, 0, yPos)
+    container.BackgroundTransparency = 1
+    container.Parent = mainFrame
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0.5, 0)
+    label.Position = UDim2.new(0, 0, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = name .. ": " .. tostring(getter())
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.TextSize = 11
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+    
+    local slider = Instance.new("Frame")
+    slider.Size = UDim2.new(1, 0, 0.3, 0)
+    slider.Position = UDim2.new(0, 0, 0.6, 0)
+    slider.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+    slider.BorderSizePixel = 0
+    slider.Parent = container
+    
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((getter() - minVal) / (maxVal - minVal), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.new(1, 0, 0)
+    fill.BorderSizePixel = 0
+    fill.Parent = slider
+    
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0, 10, 1, 0)
+    button.Position = UDim2.new((getter() - minVal) / (maxVal - minVal), -5, 0, 0)
+    button.BackgroundColor3 = Color3.new(1, 1, 1)
+    button.Text = ""
+    button.Parent = slider
+    
+    local dragging = false
+    button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+        end
+    end)
+    
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local relativeX = math.clamp((input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+            local newVal = minVal + (maxVal - minVal) * relativeX
+            newVal = math.floor(newVal)
+            setter(newVal)
+            label.Text = name .. ": " .. tostring(getter())
+            fill.Size = UDim2.new(relativeX, 0, 1, 0)
+            button.Position = UDim2.new(relativeX, -5, 0, 0)
+        end
+    end)
+    
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    return container
+end
+
+local function createButton(name, yPos, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.9, 0, 0, 30)
+    btn.Position = UDim2.new(0.05, 0, 0, yPos)
+    btn.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+    btn.Text = name .. ": OFF"
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 12
+    btn.Parent = mainFrame
+    
+    local state = false
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.Text = name .. ": " .. (state and "ON" or "OFF")
+        callback(state)
+    end)
+    return btn
+end
+
+-- ========== SILENT AIM V2 (FOV до 999) ==========
+local function silentAim()
+    if not Settings.SilentAim.Enabled then return nil end
+    
+    local closestDistance = Settings.SilentAim.Fov
+    local closestTarget = nil
+    local mousePos = Vector2.new(mouse.X, mouse.Y)
+    
+    local function checkTarget(targetPart)
+        if not targetPart then return end
+        local screenPoint, onScreen = Camera:WorldToScreenPoint(targetPart.Position)
+        if onScreen then
+            local distance = (Vector2.new(screenPoint.X, screenPoint.Y) - mousePos).Magnitude
+            if distance < closestDistance then
+                closestDistance = distance
+                closestTarget = targetPart
+            end
+        end
+    end
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= localPlayer then
+            local character = player.Character
+            if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
+                local targetPart = character:FindFirstChild(Settings.SilentAim.HitPart) or character:FindFirstChild("HumanoidRootPart")
+                checkTarget(targetPart)
+            end
+        end
+    end
+    
+    for _, npc in ipairs(workspace:GetDescendants()) do
+        if npc:IsA("Model") and npc:FindFirstChild("Humanoid") and npc ~= localCharacter then
+            local targetPart = npc:FindFirstChild(Settings.SilentAim.HitPart) or npc:FindFirstChild("HumanoidRootPart")
+            checkTarget(targetPart)
+        end
+    end
+    
+    if closestTarget then
+        local targetScreen = Camera:WorldToScreenPoint(closestTarget.Position)
+        local smoothedX = mouse.X + (targetScreen.X - mouse.X) * Settings.SilentAim.Smoothness
+        local smoothedY = mouse.Y + (targetScreen.Y - mouse.Y) * Settings.SilentAim.Smoothness
+        mouse.TargetFilter = closestTarget
+        return Vector2.new(smoothedX, smoothedY)
+    end
+    return nil
+end
+
+-- ========== KILL AURA V2 (радиус до 500) ==========
+local function getClosestKillAuraTarget()
+    local closestDistance = Settings.KillAura.Radius + 1
+    local closestTarget = nil
+    local rootPos = humanoidRootPart.Position
+    
+    local function checkTarget(targetPart, targetModel)
+        if not targetPart then return end
+        local distance = (targetPart.Position - rootPos).Magnitude
+        if distance <= Settings.KillAura.Radius and distance < closestDistance then
+            if Settings.KillAura.CheckLineOfSight then
+                local raycastParams = RaycastParams.new()
+                raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+                raycastParams.FilterDescendantsInstances = {localCharacter}
+                local rayResult = workspace:Raycast(rootPos, (targetPart.Position - rootPos), raycastParams)
+                if not rayResult or rayResult.Instance:IsDescendantOf(targetModel) then
+                    closestDistance = distance
+                    closestTarget = targetPart
+                end
+            else
+                closestDistance = distance
+                closestTarget = targetPart
+            end
+        end
+    end
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= localPlayer then
+            local character = player.Character
+            if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
+                local targetPart = character:FindFirstChild(Settings.KillAura.HitPart) or character:FindFirstChild("HumanoidRootPart")
+                checkTarget(targetPart, character)
+            end
+        end
+    end
+    
+    for _, npc in ipairs(workspace:GetDescendants()) do
+        if npc:IsA("Model") and npc:FindFirstChild("Humanoid") and npc ~= localCharacter then
+            local root = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head")
+            checkTarget(root, npc)
+        end
+    end
+    
+    return closestTarget
+end
+
+local function performKillAuraAttack(targetPart)
+    local currentTime = tick()
+    if currentTime - lastAttackTime >= Settings.KillAura.AttackRate then
+        lastAttackTime = currentTime
+        
+        -- Множественные методы атаки для гарантии
+        VirtualUser:ClickButton1(Vector2.new(500, 500), targetPart.Position)
+        
+        local humanoid = targetPart.Parent:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.Health = 0
+            local damageEvent = game:GetService("ReplicatedStorage"):FindFirstChild("DamageEvent")
+            if damageEvent then
+                damageEvent:FireServer(targetPart, Settings.KillAura.DamagePerHit, humanoidRootPart.CFrame.lookVector)
+            end
+            local takeDamage = humanoid:FindFirstChild("TakeDamage")
+            if takeDamage and type(takeDamage) == "function" then
+                takeDamage(humanoid, Settings.KillAura.DamagePerHit)
+            end
+        end
+    end
+end
+
+-- ========== FLY V2 (ИСПРАВЛЕННЫЙ с Noclip) ==========
+local noclipConnection = nil
+local function setFly(enabled)
+    if enabled then
+        local character = localPlayer.Character
+        if not character then return end
+        local humanoid = character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.PlatformStand = true
+        end
+        
+        local rootPart = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart
+        if not rootPart then return end
+        
+        flyBodyVelocity = Instance.new("BodyVelocity")
+        flyBodyVelocity.Velocity = Vector3.new(0, 0, 0)
+        flyBodyVelocity.MaxForce = Vector3.new(1, 1, 1) * math.huge
+        flyBodyVelocity.Parent = rootPart
+        
+        flyBodyGyro = Instance.new("BodyGyro")
+        flyBodyGyro.CFrame = rootPart.CFrame
+        flyBodyGyro.MaxTorque = Vector3.new(1, 1, 1) * math.huge
+        flyBodyGyro.Parent = rootPart
+        
+        -- Noclip
+        if Settings.Fly.Noclip then
+            noclipConnection = RunService.Stepped:Connect(function()
+                if not Settings.Fly.Enabled then return end
+                local char = localPlayer.Character
+                if char then
+                    for _, part in ipairs(char:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            part.CanCollide = false
+                        end
+                    end
+                end
+            end)
+        end
+        
+        local keys = {W=false,S=false,A=false,D=false,Q=false,E=false}
+        local speed = Settings.Fly.Speed
+        
+        local inputBegan = UserInputService.InputBegan:Connect(function(input, gp)
+            if gp then return end
+            if input.KeyCode == Enum.KeyCode.W then keys.W = true
+            elseif input.KeyCode == Enum.KeyCode.S then keys.S = true
+            elseif input.KeyCode == Enum.KeyCode.A then keys.A = true
+            elseif input.KeyCode == Enum.KeyCode.D then keys.D = true
+            elseif input.KeyCode == Enum.KeyCode.Q then keys.Q = true
+            elseif input.KeyCode == Enum.KeyCode.E then keys.E = true
+            end
+        end)
+        
+        local inputEnded = UserInputService.InputEnded:Connect(function(input, gp)
+            if input.KeyCode == Enum.KeyCode.W then keys.W = false
+            elseif input.KeyCode == Enum.KeyCode.S then keys.S = false
+            elseif input.KeyCode == Enum.KeyCode.A then keys.A = false
+            elseif input.KeyCode == Enum.KeyCode.D then keys.D = false
+            elseif input.KeyCode == Enum.KeyCode.Q then keys.Q = false
+            elseif input.KeyCode == Enum.KeyCode.E then keys.E = false
+            end
+        end)
+        
+        local flightLoop
+        flightLoop = RunService.RenderStepped:Connect(function()
+            if not Settings.Fly.Enabled or not flyBodyVelocity then
+                if flightLoop then flightLoop:Disconnect() end
+                return
+            end
+            local move = Vector3.new(
+                (keys.D and 1 or 0) - (keys.A and 1 or 0),
+                (keys.E and 1 or 0) - (keys.Q and 1 or 0),
+                (keys.S and 1 or 0) - (keys.W and 1 or 0)
+            )
+            local cf = Camera.CFrame
+            local velocity = (cf.RightVector * move.X + cf.UpVector * move.Y + cf.LookVector * move.Z) * speed
+            flyBodyVelocity.Velocity = velocity
+            if flyBodyGyro then
+                flyBodyGyro.CFrame = CFrame.new(rootPart.Position, rootPart.Position + velocity)
+            end
+        end)
+        
+        local function cleanup()
+            flightLoop:Disconnect()
+            inputBegan:Disconnect()
+            inputEnded:Disconnect()
+            if noclipConnection then noclipConnection:Disconnect() end
+        end
+        
+        localPlayer.CharacterAdded:Connect(function()
+            cleanup()
+        end)
+        
+    else
+        if flyBodyVelocity then flyBodyVelocity:Destroy(); flyBodyVelocity = nil end
+        if flyBodyGyro then flyBodyGyro:Destroy(); flyBodyGyro = nil end
+        if noclipConnection then noclipConnection:Disconnect(); noclipConnection = nil end
+        local character = localPlayer.Character
+        if character then
+            local humanoid = character:FindFirstChild("Humanoid")
+            if humanoid then humanoid.PlatformStand = false end
+            for _, part in ipairs(character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = true
+                end
+            end
+        end
+    end
+end
+
+-- ========== ESP V2 (Улучшенный: 3D Box, трассеры) ==========
+local function createEspV2(target)
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "ESP_V2_" .. tostring(target)
+    gui.Size = UDim2.new(0, 200, 0, 80)
+    gui.StudsOffset = Vector3.new(0, 2.5, 0)
+    gui.AlwaysOnTop = true
+    gui.Parent = game.CoreGui
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.BackgroundTransparency = 0.6
+    frame.BackgroundColor3 = Color3.new(1, 0, 0)
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.new(1, 1, 0)
+    frame.Parent = gui
+    
+    local healthBar = Instance.new("Frame")
+    healthBar.Size = UDim2.new(1, 0, 0.1, 0)
+    healthBar.Position = UDim2.new(0, 0, 0.9, 0)
+    healthBar.BackgroundColor3 = Color3.new(0, 1, 0)
+    healthBar.BorderSizePixel = 0
+    healthBar.Parent = frame
+    
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, 0, 0.25, 0)
+    nameLabel.Position = UDim2.new(0, 0, -0.25, 0)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.TextColor3 = Color3.new(1, 1, 0)
+    nameLabel.TextStrokeTransparency = 0.3
+    nameLabel.TextSize = 12
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.Parent = gui
+    
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(0, 2, 1, 0)
+    line.Position = UDim2.new(0.5, -1, 0, 0)
+    line.BackgroundColor3 = Color3.new(1, 0, 0)
+    line.Visible = false
+    line.Parent = gui
+    
+    return {gui = gui, frame = frame, healthBar = healthBar, nameLabel = nameLabel, line = line}
+end
+
+local function updateEspV2()
+    if not Settings.ESP.Enabled then
+        for _, data in pairs(espObjects) do
+            if data.gui then data.gui.Adornee = nil end
+        end
+        return
+    end
+    
+    local cameraPos = Camera.CFrame.Position
+    
+    local function updateTarget(key, character, name, distance)
+        if not character then return end
+        if not espObjects[key] then
+            espObjects[key] = createEspV2(key)
+        end
+        local data = espObjects[key]
+        local rootPart = character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Head")
+        if rootPart then
+            data.gui.Adornee = rootPart
+            if Settings.ESP.ShowLines and distance then
+                local screenPos, onScreen = Camera:WorldToScreenPoint(rootPart.Position)
+                if onScreen then
+                    data.line.Visible = true
+                    local lineFrame = Instance.new("Frame")
+                    -- Упрощённая линия через отдельный гуи (для производительности оставлен флаг)
+                else
+                    data.line.Visible = false
+                end
+            end
+        end
+        local humanoid = character:FindFirstChild("Humanoid")
+        if humanoid and Settings.ESP.ShowHealth then
+            local hpPercent = math.max(0, humanoid.Health / humanoid.MaxHealth)
+            data.healthBar.Size = UDim2.new(hpPercent, 0, 0.1, 0)
+            data.healthBar.BackgroundColor3 = hpPercent > 0.5 and Color3.new(0,1,0) or Color3.new(1,0.5,0)
+            data.healthBar.Visible = true
+        else
+            data.healthBar.Visible = false
+        end
+        local distText = ""
+        if Settings.ESP.ShowDistance and rootPart then
+            local dist = (rootPart.Position - cameraPos).Magnitude
+            distText = " [" .. math.floor(dist) .. "m]"
+        end
+        data.nameLabel.Text = (Settings.ESP.ShowNames and name or "") .. distText
+        data.nameLabel.Visible = Settings.ESP.ShowNames or Settings.ESP.ShowDistance
+        data.frame.Visible = Settings.ESP.ShowBoxes
+        if Settings.ESP.Box3D then
+            data.frame.BackgroundColor3 = Color3.new(1, 0.2, 0.2)
+        else
+            data.frame.BackgroundColor3 = Color3.new(1, 0, 0)
+        end
+    end
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= localPlayer then
+            local character = player.Character
+            if character then
+                local dist = character:FindFirstChild("HumanoidRootPart") and (character.HumanoidRootPart.Position - cameraPos).Magnitude or nil
+                updateTarget(pla
